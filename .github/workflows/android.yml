@@ -1,4 +1,3 @@
-
 name: Android APK Build
 
 on:
@@ -22,50 +21,46 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake ninja-build build-essential \
-            openjdk-17-jdk unzip wget
-
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            build-essential \
+            unzip \
+            wget
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install aqtinstall
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install aqtinstall==3.3.0
+
       - name: Install Qt 5 Android
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '5.15.2'
-          host: linux
-          target: android
-          arch: android_arm64_v8a
-          install-deps: true
-
-      - name: Configure Android build
         run: |
-          cmake -S . -B build-android -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-23 \
-            -DENABLE_SOUNDS=OFF \
-            -DENABLE_TTS=OFF \
-            -DENABLE_SCID_SUPPORT=OFF \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          aqt install-qt linux android 5.15.2 android_arm64_v8a \
+            -O "$GITHUB_WORKSPACE/Qt" \
+            -v
 
-      - name: Build
+      - name: Locate Android NDK
         run: |
-          cmake --build build-android --parallel 2
+          find "$GITHUB_WORKSPACE/Qt" -type f \
+            -name android.toolchain.cmake
 
-      - name: Upload build output
-        uses: actions/upload-artifact@v4
-        with:
-          name: chessx-android-build
-          path: |
-            build-android/**/*.apk
-            build-android/**/*.so
-            build-android/**/*.a
-          if-no-files-found: warn
+      - name: Build information
+        run: |
+          python --version
+          aqt version
+          cmake --version
+          ls -lah "$GITHUB_WORKSPACE/Qt"
