@@ -1,3 +1,4 @@
+
 name: Android APK Build
 
 on:
@@ -47,16 +48,20 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install aqtinstall==3.3.0
 
+      - name: Check Qt packages
+        run: |
+          aqt list-qt linux android --arch 5.15.2
+
       - name: Install Qt 5 Android
         run: |
           aqt install-qt linux android 5.15.2 android_arm64_v8a \
-            -O "$GITHUB_WORKSPACE/Qt" \
-            -v
+            -O "$GITHUB_WORKSPACE/Qt"
 
-      - name: Locate Android NDK
+      - name: Locate Android toolchain
         run: |
-          find "$GITHUB_WORKSPACE/Qt" -type f \
-            -name android.toolchain.cmake
+          find "$GITHUB_WORKSPACE/Qt" \
+            -name android.toolchain.cmake \
+            -print
 
       - name: Build information
         run: |
