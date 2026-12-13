@@ -70,37 +70,42 @@ jobs:
 
           NDK="$ANDROID_HOME/ndk/21.3.6528147"
 
-          if [ ! -f "$NDK/build/cmake/android.toolchain.cmake" ]; then
-            echo "ERROR: Requested NDK 21.3.6528147 is missing."
-            echo "Installed NDK versions:"
-            ls -la "$ANDROID_HOME/ndk" || true
-            exit 1
-          fi
+          test -f "$NDK/build/cmake/android.toolchain.cmake"
 
           echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
 
-          echo "Selected NDK: $NDK"
+          echo "=== Selected NDK ==="
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" --version
 
-      - name: Verify Android SDK and NDK
+      - name: Verify Android SDK
         run: |
-          set -e
-
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
+          set -euo pipefail
 
           test -d "$ANDROID_HOME/platforms/android-30"
           test -d "$ANDROID_HOME/build-tools/30.0.3"
           test -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake"
 
-          echo "Android SDK and NDK verification passed."
+          echo "Android SDK and NDK verified."
+
+      - name: Inspect available Qt Android modules
+        run: |
+          echo "=== Qt Android architectures ==="
+          aqt list-qt linux android
+
+          echo "=== Qt 5.15.2 Android optional modules ==="
+          aqt list-qt linux android --modules 5.15.2 android
 
       - name: Install Qt 5.15.2 for Android
         run: |
-          set -e
+          set -euo pipefail
 
           aqt install-qt linux android 5.15.2 android \
+            -O "$GITHUB_WORKSPACE/Qt"
+
+          echo "=== Install Qt SVG module ==="
+          aqt install-qt linux android 5.15.2 android \
+            -m qtsvg \
             -O "$GITHUB_WORKSPACE/Qt"
 
           ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
@@ -109,33 +114,26 @@ jobs:
           test -f "$ANDROID_QT/bin/androiddeployqt"
           test -f "$ANDROID_QT/lib/cmake/Qt5/Qt5Config.cmake"
 
-          echo "Android Qt installation verified."
-
-          echo "=== Qt Core configuration files ==="
-          find "$ANDROID_QT" -type f \
-            -name 'Qt5CoreConfig.cmake' -print
-
-          echo "=== Qt CMake configuration directories ==="
-          find "$ANDROID_QT/lib/cmake" -maxdepth 2 \
-            -type f -name '*Config.cmake' | head -100
+          echo "Android Qt installation completed."
 
       - name: Install Qt 5.15.2 Linux host tools
         run: |
-          set -e
+          set -euo pipefail
 
           aqt install-qt linux desktop 5.15.2 gcc_64 \
             -O "$GITHUB_WORKSPACE/QtHost"
 
           HOST_QT="$GITHUB_WORKSPACE/QtHost/5.15.2/gcc_64"
 
-          echo "=== Host Qt tools ==="
-          find "$HOST_QT" -maxdepth 6 -type f \
-            \( -name 'Qt5LinguistToolsConfig.cmake' \
-            -o -name 'lrelease' \
-            -o -name 'lupdate' \) \
-            -print
+          echo "=== LinguistTools configuration ==="
+          find "$HOST_QT" -type f \
+            -name 'Qt5LinguistToolsConfig.cmake' -print
 
-      - name: Locate Qt CMake packages
+          echo "=== Translation tools ==="
+          find "$HOST_QT" -type f \
+            \( -name lrelease -o -name lupdate \) -print
+
+      - name: Verify all Qt components
         shell: bash
         run: |
           set -euo pipefail
@@ -143,51 +141,63 @@ jobs:
           ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
           HOST_QT="$GITHUB_WORKSPACE/QtHost/5.15.2/gcc_64"
 
-          QT5_CONFIG="$(find "$ANDROID_QT" -type f \
-            -name Qt5Config.cmake -print -quit)"
+          declare -A MODULES=(
+            [Core]=Qt5CoreConfig.cmake
+            [Xml]=Qt5XmlConfig.cmake
+            [Network]=Qt5NetworkConfig.cmake
+            [OpenGL]=Qt5OpenGLConfig.cmake
+            [Svg]=Qt5SvgConfig.cmake
+            [PrintSupport]=Qt5PrintSupportConfig.cmake
+            [Gui]=Qt5GuiConfig.cmake
+            [Widgets]=Qt5WidgetsConfig.cmake
+            [Test]=Qt5TestConfig.cmake
+          )
 
-          CORE_CONFIG="$(find "$ANDROID_QT" -type f \
-            -name Qt5CoreConfig.cmake -print -quit)"
+          echo "=== Checking Android Qt components ==="
 
-          LINGUIST_CONFIG="$(find "$HOST_QT" -type f \
+          MISSING=0
+
+          for MODULE in "${!MODULES[@]}"; do
+            FILE="${MODULES[$MODULE]}"
+
+            FOUND="$(find "$ANDROID_QT" -type f \
+              -name "$FILE" -print -quit)"
+
+            if [ -z "$FOUND" ]; then
+              echo "MISSING: Qt5$MODULE"
+              MISSING=1
+            else
+              echo "FOUND: Qt5$MODULE -> $FOUND"
+              echo "QT5_${MODULE}_DIR=$(dirname "$FOUND")" >> "$GITHUB_ENV"
+            fi
+          done
+
+          if [ "$MISSING" -ne 0 ]; then
+            echo ""
+            echo "=== Installed Qt CMake packages ==="
+            find "$ANDROID_QT/lib/cmake" -maxdepth 3 \
+              -type f -name '*Config.cmake' -print | sort
+            exit 1
+          fi
+
+          LINGUIST="$(find "$HOST_QT" -type f \
             -name Qt5LinguistToolsConfig.cmake -print -quit)"
 
-          if [ -z "$QT5_CONFIG" ]; then
-            echo "ERROR: Qt5Config.cmake not found."
+          if [ -z "$LINGUIST" ]; then
+            echo "ERROR: Qt5LinguistToolsConfig.cmake missing."
             exit 1
           fi
 
-          if [ -z "$CORE_CONFIG" ]; then
-            echo "ERROR: Qt5CoreConfig.cmake not found."
-            echo "=== Android Qt CMake directory listing ==="
-            find "$ANDROID_QT/lib/cmake" -maxdepth 3 -type f | head -300
-            exit 1
-          fi
+          echo "QT5_LINGUIST_DIR=$(dirname "$LINGUIST")" >> "$GITHUB_ENV"
 
-          if [ -z "$LINGUIST_CONFIG" ]; then
-            echo "ERROR: Qt5LinguistToolsConfig.cmake not found."
-            echo "=== Host Qt CMake directory listing ==="
-            find "$HOST_QT" -maxdepth 6 -type f | head -300
-            exit 1
-          fi
-
-          QT5_DIR="$(dirname "$QT5_CONFIG")"
-          CORE_DIR="$(dirname "$CORE_CONFIG")"
-          LINGUIST_DIR="$(dirname "$LINGUIST_CONFIG")"
-
-          echo "QT5_DIR=$QT5_DIR"
-          echo "CORE_DIR=$CORE_DIR"
-          echo "LINGUIST_DIR=$LINGUIST_DIR"
-
-          echo "QT5_DIR=$QT5_DIR" >> "$GITHUB_ENV"
-          echo "CORE_DIR=$CORE_DIR" >> "$GITHUB_ENV"
-          echo "LINGUIST_DIR=$LINGUIST_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_QT=$ANDROID_QT" >> "$GITHUB_ENV"
+          echo "All required Qt components verified."
 
       - name: Configure ChessX for Android ARM64
         shell: bash
         run: |
           set -euo pipefail
+
+          ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
 
           cmake -S . -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
@@ -195,9 +205,17 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-21 \
             -DCMAKE_PREFIX_PATH="$ANDROID_QT;$ANDROID_QT/lib/cmake" \
-            -DQt5_DIR="$QT5_DIR" \
-            -DQt5Core_DIR="$CORE_DIR" \
-            -DQt5LinguistTools_DIR="$LINGUIST_DIR" \
+            -DQt5_DIR="$ANDROID_QT/lib/cmake/Qt5" \
+            -DQt5Core_DIR="$QT5_Core_DIR" \
+            -DQt5Xml_DIR="$QT5_Xml_DIR" \
+            -DQt5Network_DIR="$QT5_Network_DIR" \
+            -DQt5OpenGL_DIR="$QT5_OpenGL_DIR" \
+            -DQt5Svg_DIR="$QT5_Svg_DIR" \
+            -DQt5PrintSupport_DIR="$QT5_PrintSupport_DIR" \
+            -DQt5Gui_DIR="$QT5_Gui_DIR" \
+            -DQt5Widgets_DIR="$QT5_Widgets_DIR" \
+            -DQt5Test_DIR="$QT5_Test_DIR" \
+            -DQt5LinguistTools_DIR="$QT5_LINGUIST_DIR" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MAKE_PROGRAM="$(which ninja)" \
             -DENABLE_TESTING=OFF
@@ -206,17 +224,14 @@ jobs:
         run: |
           cmake --build build-android --parallel 2
 
-      - name: Inspect Android build outputs
+      - name: Inspect build outputs
         if: success()
         run: |
-          echo "=== ARM64 shared libraries ==="
+          echo "=== Shared libraries ==="
           find build-android -type f -name '*.so' -print
 
           echo "=== APK files ==="
           find build-android -type f -name '*.apk' -print
-
-          echo "=== Build directory ==="
-          du -sh build-android
 
       - name: Upload Android build outputs
         if: success()
