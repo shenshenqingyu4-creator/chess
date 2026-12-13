@@ -58,11 +58,12 @@ jobs:
         run: |
           aqt list-qt linux android
 
-      - name: Install Qt 5 Android ARM64
+      - name: Test Qt 5.15.2 Android package
         run: |
-          aqt install-qt linux android 5.15.2 android_arm64_v8a \
+          aqt install-qt linux android 5.15.2 android \
+            --dry-run \
             -O "$GITHUB_WORKSPACE/Qt"
-
+            
       - name: Inspect Qt installation
         if: success()
         run: |
