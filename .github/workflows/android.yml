@@ -351,9 +351,7 @@ jobs:
 
           if [ -z "$SETTINGS" ]; then
             echo "ERROR: Qt deployment settings were not generated."
-
             find "$PACKAGE_DIR" -maxdepth 6 -type f -print | sort
-
             exit 1
           fi
 
@@ -388,30 +386,29 @@ jobs:
             exit 1
           fi
 
-          echo "Qt application-binary: $APP_BINARY"
-
-          # Qt's application-binary is the base name, not a directory.
-          # For TARGET=chessx, Qt expects libchessx.so.
-          if [[ "$APP_BINARY" == */* ]] || \
-             [[ "$APP_BINARY" == "." ]] || \
-             [[ "$APP_BINARY" == ".." ]]; then
-            echo "ERROR: Unexpected application-binary value: $APP_BINARY"
+          if [[ "$APP_BINARY" == */* ]]; then
+            echo "ERROR: application-binary must be a base name."
+            echo "Actual value: $APP_BINARY"
             exit 1
           fi
 
-          DESTINATION="$OUTPUT_DIR/libs/arm64-v8a/lib${APP_BINARY}.so"
+          echo "Qt application-binary: $APP_BINARY"
 
-          echo "Expected Qt native library: $DESTINATION"
+          # Qt 5.15.2 Android deployment expects the ABI-suffixed
+          # native library filename in libs/arm64-v8a.
+          EXPECTED_NAME="lib${APP_BINARY}_arm64-v8a.so"
+          DESTINATION="$OUTPUT_DIR/libs/arm64-v8a/$EXPECTED_NAME"
+
+          echo "Expected native library: $DESTINATION"
 
           mkdir -p "$(dirname "$DESTINATION")"
 
           cp "$CHESSX_SO" "$DESTINATION"
 
-          echo "=== Verify copied library ==="
-
           test -s "$DESTINATION"
           cmp -s "$CHESSX_SO" "$DESTINATION"
 
+          echo "=== Verify deployment library ==="
           file "$DESTINATION"
           readelf -h "$DESTINATION" | grep -E 'Class:|Machine:'
 
@@ -440,15 +437,15 @@ jobs:
           echo "Application binary: $APP_BINARY"
           echo "Native library: $APP_BINARY_SO"
 
-          echo "=== androiddeployqt version ==="
-          "$ANDROID_QT/bin/androiddeployqt" --version || true
+          echo "=== Run androiddeployqt ==="
 
           "$ANDROID_QT/bin/androiddeployqt" \
             --input "$DEPLOYMENT_SETTINGS" \
             --output "$OUTPUT_DIR" \
             --android-platform android-30 \
             --jdk "$JAVA_HOME" \
-            --gradle
+            --gradle \
+            --verbose
 
           echo "=== APK files after deployment ==="
           find "$OUTPUT_DIR" -type f -name '*.apk' -print
@@ -467,10 +464,7 @@ jobs:
 
           if [ -z "$APK" ]; then
             echo "ERROR: No APK was generated."
-
-            echo "=== Deployment output ==="
             find "$OUTPUT_DIR" -maxdepth 8 -type f -print | sort
-
             exit 1
           fi
 
@@ -488,8 +482,8 @@ jobs:
           echo "=== APK native libraries ==="
           unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/'
 
-          echo "=== Verify ChessX native library in APK ==="
-          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/lib${APP_BINARY}.so"
+          echo "=== Verify ChessX native library ==="
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/lib${APP_BINARY}_arm64-v8a.so"
 
           echo "=== Verify Qt runtime libraries ==="
           unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/libQt5(Core|Gui|Widgets|Network|Xml|Svg|PrintSupport|OpenGL)\.so$'
@@ -498,8 +492,6 @@ jobs:
           unzip -Z1 "$APK" | grep -E 'libplugins_platforms_qtforandroid\.so'
 
           echo "=== APK verification completed ==="
-
-          echo "APK_FILE=$APK" >> "$GITHUB_ENV"
 
       - name: Upload Android APK and native library
         if: success()
