@@ -1,5 +1,5 @@
 
-name: Build ChessX Android APK
+name: Android Qt Installation
 
 on:
   workflow_dispatch:
@@ -8,15 +8,9 @@ on:
       - master
     paths:
       - '.github/workflows/android.yml'
-      - 'CMakeLists.txt'
-      - 'src/**'
-      - 'dep/**'
-      - '*.qrc'
-      - 'resources/**'
-      - 'i18n/**'
 
 jobs:
-  build-android:
+  install-qt:
     runs-on: ubuntu-22.04
 
     steps:
@@ -46,75 +40,39 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-30"
-          sdkmanager "build-tools;30.0.3"
-          sdkmanager "ndk;21.3.6528147"
-
-      - name: Set Android environment
-        run: |
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/21.3.6528147" >> "$GITHUB_ENV"
-
       - name: Install aqtinstall
         run: |
           python -m pip install --upgrade pip
           python -m pip install aqtinstall==3.3.0
           aqt version
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 12266719
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: true
+          packages: platform-tools
+
       - name: Install Qt 5.15.2 Android
         run: |
           mkdir -p "$GITHUB_WORKSPACE/Qt"
+
           aqt install-qt linux android 5.15.2 android \
             -O "$GITHUB_WORKSPACE/Qt"
 
-      - name: Verify Android and Qt
+      - name: Verify Qt installation
         run: |
-          echo "=== Android SDK ==="
-          echo "$ANDROID_HOME"
-          echo "=== Android NDK ==="
-          ls "$ANDROID_NDK_ROOT"
-          echo "=== Qt ==="
-          ls "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin"
-          test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin/qmake"
-          test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin/androiddeployqt"
+          echo "=== Qt installation directory ==="
+          ls -lah "$GITHUB_WORKSPACE/Qt"
 
-      - name: Configure ChessX
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-21 \
-            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/Qt/5.15.2/android" \
-            -DANDROID_SDK_ROOT="$ANDROID_HOME" \
-            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
-            -DENABLE_SOUNDS=OFF \
-            -DENABLE_TTS=OFF \
-            -DENABLE_SCID_SUPPORT=OFF
+          echo "=== Installed Qt files ==="
+          find "$GITHUB_WORKSPACE/Qt" -maxdepth 7 \
+            \( -name qmake -o -name androiddeployqt \
+               -o -name android.toolchain.cmake \) \
+            -print
 
-      - name: Build ChessX
-        run: |
-          cmake --build build --parallel 2
+          echo "=== Qt CMake packages ==="
+          find "$GITHUB_WORKSPACE/Qt" -path '*/lib/cmake/Qt5Core/Qt5CoreConfig.cmake' -print
 
-      - name: Find APK
-        run: |
-          find build -type f -name "*.apk" -print
-          find build -type f -name "*.so" -print
-
-      - name: Upload build files
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: chessx-android-build
-          path: |
-            build/**/*.apk
-            build/**/*.so
-            build/CMakeCache.txt
-          if-no-files-found: warn
-          retention-days: 7
+          test -d "$GITHUB_WORKSPACE/Qt/5.15.2"
