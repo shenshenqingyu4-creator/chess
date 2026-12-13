@@ -159,10 +159,7 @@ jobs:
 
           "$LRELEASE" "$TS_FILE" -qm "$QM_FILE"
 
-          if [ ! -s "$QM_FILE" ]; then
-            echo "ERROR: Chinese QM file was not generated."
-            exit 1
-          fi
+          test -s "$QM_FILE"
 
           echo "=== Verify generated translation ==="
           ls -lh "$TS_FILE" "$QM_FILE"
@@ -297,6 +294,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          echo "=== Verify Chinese translation ==="
+
+          test -s "$GITHUB_WORKSPACE/i18n/chessx_zh.qm"
+
+          echo "=== Prepare Chinese translation for Ninja ==="
+
+          mkdir -p build-android/i18n
+
+          cp "$GITHUB_WORKSPACE/i18n/chessx_zh.qm" \
+             build-android/i18n/chessx_zh.qm
+
+          test -s build-android/i18n/chessx_zh.qm
+
+          echo "=== Verify translation files ==="
+          ls -lh i18n/chessx_zh.qm
+          ls -lh build-android/i18n/chessx_zh.qm
+
+          echo "=== Build ChessX ==="
+
           cmake --build build-android --parallel 2
 
       - name: Verify ChessX native library
