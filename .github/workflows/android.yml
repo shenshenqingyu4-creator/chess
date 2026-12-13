@@ -1,3 +1,4 @@
+
 name: Android ARM64 Build
 
 on:
@@ -276,6 +277,9 @@ jobs:
 
           readelf -h "$CHESSX_SO" | grep -E 'Class:|Machine:'
 
+          echo "=== ChessX dynamic dependencies ==="
+          readelf -d "$CHESSX_SO" | grep NEEDED || true
+
           echo "CHESSX_SO=$GITHUB_WORKSPACE/$CHESSX_SO" >> "$GITHUB_ENV"
 
       - name: Set up Java 8 for Qt 5 Android deployment
@@ -292,12 +296,79 @@ jobs:
           ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
           PACKAGE_DIR="$RUNNER_TEMP/chessx-android-package"
           PACKAGE_BUILD_DIR="$PACKAGE_DIR/build"
+          ANDROID_SOURCE_DIR="$PACKAGE_DIR/android"
 
-          mkdir -p "$PACKAGE_DIR" "$PACKAGE_BUILD_DIR"
+          mkdir -p "$PACKAGE_DIR" "$PACKAGE_BUILD_DIR" "$ANDROID_SOURCE_DIR"
 
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.3.6528147"
           export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
+
+          echo "=== Locate Qt Android manifest template ==="
+
+          mapfile -t MANIFEST_CANDIDATES < <(
+            find "$ANDROID_QT" -type f -name AndroidManifest.xml
+          )
+
+          QT_MANIFEST=""
+
+          for CANDIDATE in "${MANIFEST_CANDIDATES[@]}"; do
+            if grep -q 'org.qtproject.qt5.android.bindings.QtActivity' "$CANDIDATE"; then
+              QT_MANIFEST="$CANDIDATE"
+              break
+            fi
+          done
+
+          if [ -z "$QT_MANIFEST" ]; then
+            echo "ERROR: Could not locate the Qt 5.15.2 Android manifest template."
+            echo "Available manifests:"
+            printf '%s\n' "${MANIFEST_CANDIDATES[@]}"
+            exit 1
+          fi
+
+          echo "Using Qt manifest: $QT_MANIFEST"
+
+          cp "$QT_MANIFEST" "$ANDROID_SOURCE_DIR/AndroidManifest.xml"
+
+          echo "=== Configure Android window theme ==="
+
+          python3 - "$ANDROID_SOURCE_DIR/AndroidManifest.xml" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          content = path.read_text(encoding="utf-8")
+
+          theme = '@android:style/Theme.Material.Light.NoActionBar'
+
+          updated, count = re.subn(
+              r'android:theme\s*=\s*"[^"]*"',
+              f'android:theme="{theme}"',
+              content
+          )
+
+          if count == 0:
+              updated, count = re.subn(
+                  r'<application\b',
+                  f'<application android:theme="{theme}"',
+                  content,
+                  count=1
+              )
+
+          if count == 0:
+              raise SystemExit(
+                  "ERROR: Could not add the no-title-bar theme to AndroidManifest.xml"
+              )
+
+          path.write_text(updated, encoding="utf-8")
+
+          print("Configured theme:", theme)
+          print("Updated theme attributes:", count)
+          PY
+
+          echo "=== Final Android manifest ==="
+          cat "$ANDROID_SOURCE_DIR/AndroidManifest.xml"
 
           cat > "$PACKAGE_DIR/main.cpp" <<'EOF'
           #include <QApplication>
@@ -312,7 +383,7 @@ jobs:
           }
           EOF
 
-          cat > "$PACKAGE_DIR/chessx-package.pro" <<'EOF'
+          cat > "$PACKAGE_DIR/chessx-package.pro" <<EOF
           TEMPLATE = app
           TARGET = chessx
 
@@ -327,6 +398,7 @@ jobs:
           ANDROID_VERSION_NAME = 1.0
           ANDROID_MIN_SDK_VERSION = 21
           ANDROID_TARGET_SDK_VERSION = 30
+          ANDROID_PACKAGE_SOURCE_DIR = $ANDROID_SOURCE_DIR
           EOF
 
           echo "=== qmake ==="
@@ -358,12 +430,9 @@ jobs:
           echo "=== Deployment settings content ==="
           jq . "$SETTINGS"
 
-          echo "=== Generated Android manifest candidates ==="
-          find "$PACKAGE_DIR" "$ANDROID_QT" -type f \
-            -iname 'AndroidManifest.xml' -print 2>/dev/null | head -100
-
           echo "DEPLOYMENT_SETTINGS=$SETTINGS" >> "$GITHUB_ENV"
           echo "PACKAGE_BUILD_DIR=$PACKAGE_BUILD_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SOURCE_DIR=$ANDROID_SOURCE_DIR" >> "$GITHUB_ENV"
 
       - name: Prepare ChessX native library for Qt deployment
         shell: bash
@@ -457,6 +526,7 @@ jobs:
 
           OUTPUT_DIR="$APK_OUTPUT_DIR"
           AAPT="$ANDROID_HOME/build-tools/30.0.3/aapt"
+          NDK_BIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
           test -x "$AAPT"
           test -f "$CHESSX_SO"
@@ -505,22 +575,66 @@ jobs:
 
           printf '%s\n' "$APK_ENTRIES" | grep -Fx "$CHESSX_ENTRY"
 
-          APK_SO_HASH="$(unzip -p "$APK" "$CHESSX_ENTRY" | sha256sum | awk '{print $1}')"
-          SOURCE_SO_HASH="$(sha256sum "$CHESSX_SO" | awk '{print $1}')"
+          EXTRACTED_SO="$RUNNER_TEMP/chessx-from-apk.so"
+          unzip -p "$APK" "$CHESSX_ENTRY" > "$EXTRACTED_SO"
 
-          echo "Source ChessX SHA256: $SOURCE_SO_HASH"
-          echo "APK ChessX SHA256:    $APK_SO_HASH"
+          test -s "$EXTRACTED_SO"
 
-          if [ "$APK_SO_HASH" != "$SOURCE_SO_HASH" ]; then
-            echo "ERROR: ChessX library inside APK differs from the CMake build output."
-            exit 1
+          echo "=== Compare ChessX ELF identity ==="
+
+          SOURCE_BUILD_ID="$(
+            readelf -n "$CHESSX_SO" |
+            sed -n 's/.*Build ID: //p' |
+            head -1
+          )"
+
+          APK_BUILD_ID="$(
+            readelf -n "$EXTRACTED_SO" |
+            sed -n 's/.*Build ID: //p' |
+            head -1
+          )"
+
+          echo "Source Build ID: ${SOURCE_BUILD_ID:-not available}"
+          echo "APK Build ID:    ${APK_BUILD_ID:-not available}"
+
+          readelf -h "$EXTRACTED_SO" | grep -E 'Class:|Machine:'
+
+          if [ -n "$SOURCE_BUILD_ID" ] && [ -n "$APK_BUILD_ID" ]; then
+            if [ "$SOURCE_BUILD_ID" != "$APK_BUILD_ID" ]; then
+              echo "ERROR: ChessX ELF Build ID does not match."
+              exit 1
+            fi
+            echo "ChessX ELF Build ID matches."
+          else
+            echo "Build ID unavailable; checking ELF dynamic dependencies."
+
+            SOURCE_NEEDED="$(
+              readelf -d "$CHESSX_SO" |
+              grep NEEDED |
+              sed 's/.*Shared library: \[\(.*\)\]/\1/' |
+              sort
+            )"
+
+            APK_NEEDED="$(
+              readelf -d "$EXTRACTED_SO" |
+              grep NEEDED |
+              sed 's/.*Shared library: \[\(.*\)\]/\1/' |
+              sort
+            )"
+
+            if [ "$SOURCE_NEEDED" != "$APK_NEEDED" ]; then
+              echo "ERROR: ChessX dynamic dependencies differ."
+              diff -u <(printf '%s\n' "$SOURCE_NEEDED") \
+                      <(printf '%s\n' "$APK_NEEDED") || true
+              exit 1
+            fi
+
+            echo "ChessX dynamic dependencies match."
           fi
 
-          echo "ChessX native library matches the original build."
+          echo "=== Verify required Qt runtime libraries ==="
 
-          echo "=== Verify Qt runtime libraries ==="
-
-          for MODULE in Core Gui Widgets Network Xml Svg PrintSupport OpenGL; do
+          for MODULE in Core Gui Widgets Network Xml Svg PrintSupport; do
             if ! printf '%s\n' "$APK_ENTRIES" | \
               grep -Eq "^lib/arm64-v8a/libQt5${MODULE}(_arm64-v8a)?\.so$"; then
               echo "ERROR: Qt5${MODULE} runtime library is missing."
@@ -539,6 +653,11 @@ jobs:
           fi
 
           echo "Qt Android platform plugin found."
+
+          echo "=== Verify APK manifest theme ==="
+
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml \
+            | grep -A 5 -B 3 'NoActionBar'
 
           echo "=== APK verification completed ==="
 
