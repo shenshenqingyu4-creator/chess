@@ -369,34 +369,77 @@ jobs:
           set -euo pipefail
 
           SETTINGS="$DEPLOYMENT_SETTINGS"
+          OUTPUT_DIR="$GITHUB_WORKSPACE/chessx-apk"
 
-          APP_BINARY="$(jq -r '."application-binary" // empty' "$SETTINGS")"
+          test -f "$SETTINGS"
+          test -f "$CHESSX_SO"
 
-          if [ -z "$APP_BINARY" ]; then
-            echo "ERROR: application-binary is missing from deployment settings."
+          mkdir -p "$OUTPUT_DIR"
+
+          echo "=== Read application binary from deployment settings ==="
+
+          APP_BINARY_RAW="$(jq -r '."application-binary" // empty' "$SETTINGS")"
+
+          if [ -z "$APP_BINARY_RAW" ]; then
+            echo "ERROR: application-binary is missing."
             jq . "$SETTINGS"
             exit 1
           fi
 
-          if [[ "$APP_BINARY" != /* ]]; then
-            APP_BINARY="$(realpath -m "$(dirname "$SETTINGS")/$APP_BINARY")"
-          fi
+          echo "Original application-binary: $APP_BINARY_RAW"
 
-          echo "Qt application binary path: $APP_BINARY"
+          # Qt's androiddeployqt joins application-binary to --output.
+          # Remove leading slashes so the path is relative to OUTPUT_DIR.
+          APP_BINARY_REL="${APP_BINARY_RAW#/}"
 
-          mkdir -p "$(dirname "$APP_BINARY")"
-          cp "$CHESSX_SO" "$APP_BINARY"
-
-          echo "=== Verify replaced application library ==="
-          file "$APP_BINARY"
-          readelf -h "$APP_BINARY" | grep -E 'Class:|Machine:'
-
-          if ! cmp -s "$CHESSX_SO" "$APP_BINARY"; then
-            echo "ERROR: ChessX library replacement verification failed."
+          if [[ "$APP_BINARY_REL" == /* ]]; then
+            echo "ERROR: application-binary is still absolute."
             exit 1
           fi
 
-          echo "ChessX native library installed in deployment project."
+          if [[ "$APP_BINARY_REL" != libs/arm64-v8a/* ]]; then
+            echo "ERROR: Unexpected application-binary path:"
+            echo "$APP_BINARY_REL"
+            echo "Expected libs/arm64-v8a/<library-name>"
+            exit 1
+          fi
+
+          echo "Normalized application-binary: $APP_BINARY_REL"
+
+          # Update the JSON to use the normalized relative path.
+          TEMP_SETTINGS="${SETTINGS}.tmp"
+
+          jq --arg binary "$APP_BINARY_REL" \
+            '."application-binary" = $binary' \
+            "$SETTINGS" > "$TEMP_SETTINGS"
+
+          mv "$TEMP_SETTINGS" "$SETTINGS"
+
+          echo "=== Copy actual ChessX library into deployment output ==="
+
+          DESTINATION="$OUTPUT_DIR/$APP_BINARY_REL"
+
+          mkdir -p "$(dirname "$DESTINATION")"
+          cp "$CHESSX_SO" "$DESTINATION"
+
+          echo "Source:      $CHESSX_SO"
+          echo "Destination: $DESTINATION"
+
+          echo "=== Verify copied library ==="
+
+          test -f "$DESTINATION"
+          file "$DESTINATION"
+          readelf -h "$DESTINATION" | grep -E 'Class:|Machine:'
+
+          if ! cmp -s "$CHESSX_SO" "$DESTINATION"; then
+            echo "ERROR: ChessX library copy verification failed."
+            exit 1
+          fi
+
+          echo "=== Verify deployment settings ==="
+          jq '."application-binary"' "$SETTINGS"
+
+          echo "ChessX native library is in the expected deployment location."
 
       - name: Package ChessX APK with androiddeployqt
         shell: bash
@@ -410,7 +453,19 @@ jobs:
           ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
           OUTPUT_DIR="$GITHUB_WORKSPACE/chessx-apk"
 
-          mkdir -p "$OUTPUT_DIR"
+          test -f "$DEPLOYMENT_SETTINGS"
+          test -f "$OUTPUT_DIR/libs/arm64-v8a/libchessx_arm64-v8a.so"
+
+          echo "=== Deployment input ==="
+          echo "$DEPLOYMENT_SETTINGS"
+
+          echo "=== Deployment output ==="
+          echo "$OUTPUT_DIR"
+
+          echo "=== Application binary ==="
+          jq -r '."application-binary"' "$DEPLOYMENT_SETTINGS"
+
+          echo "=== Run androiddeployqt ==="
 
           "$ANDROID_QT/bin/androiddeployqt" \
             --input "$DEPLOYMENT_SETTINGS" \
@@ -431,7 +486,7 @@ jobs:
 
           if [ -z "$APK" ]; then
             echo "ERROR: APK was not generated."
-            find chessx-apk -maxdepth 6 -type f -print
+            find chessx-apk -maxdepth 8 -type f -print
             exit 1
           fi
 
