@@ -130,6 +130,46 @@ jobs:
           find "$HOST_QT" -type f \
             \( -name lrelease -o -name lupdate \) -print
 
+      - name: Compile Simplified Chinese translation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          HOST_QT="$GITHUB_WORKSPACE/QtHost/5.15.2/gcc_64"
+          TS_FILE="$GITHUB_WORKSPACE/i18n/chessx_zh.ts"
+          QM_FILE="$GITHUB_WORKSPACE/i18n/chessx_zh.qm"
+
+          echo "=== Locate Qt lrelease ==="
+
+          LRELEASE="$(find "$HOST_QT" -type f \
+            -name lrelease -perm -u+x -print -quit)"
+
+          if [ -z "$LRELEASE" ]; then
+            echo "ERROR: Qt lrelease was not found."
+            find "$HOST_QT" -type f -iname '*lrelease*' -print
+            exit 1
+          fi
+
+          test -s "$TS_FILE"
+
+          echo "Using: $LRELEASE"
+          "$LRELEASE" -version
+
+          echo "=== Compile Simplified Chinese QM ==="
+
+          "$LRELEASE" "$TS_FILE" -qm "$QM_FILE"
+
+          if [ ! -s "$QM_FILE" ]; then
+            echo "ERROR: Chinese QM file was not generated."
+            exit 1
+          fi
+
+          echo "=== Verify generated translation ==="
+          ls -lh "$TS_FILE" "$QM_FILE"
+          file "$QM_FILE"
+
+          echo "Chinese translation compiled successfully."
+
       - name: Verify all required Qt components
         shell: bash
         run: |
