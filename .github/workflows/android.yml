@@ -75,10 +75,10 @@ jobs:
           echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
 
-          echo "=== Selected NDK ==="
+          echo "Selected NDK: $NDK"
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" --version
 
-      - name: Verify Android SDK
+      - name: Verify Android SDK and NDK
         run: |
           set -euo pipefail
 
@@ -88,24 +88,12 @@ jobs:
 
           echo "Android SDK and NDK verified."
 
-      - name: Inspect available Qt Android modules
-        run: |
-          echo "=== Qt Android architectures ==="
-          aqt list-qt linux android
-
-          echo "=== Qt 5.15.2 Android optional modules ==="
-          aqt list-qt linux android --modules 5.15.2 android
-
       - name: Install Qt 5.15.2 for Android
+        shell: bash
         run: |
           set -euo pipefail
 
           aqt install-qt linux android 5.15.2 android \
-            -O "$GITHUB_WORKSPACE/Qt"
-
-          echo "=== Install Qt SVG module ==="
-          aqt install-qt linux android 5.15.2 android \
-            -m qtsvg \
             -O "$GITHUB_WORKSPACE/Qt"
 
           ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
@@ -116,7 +104,12 @@ jobs:
 
           echo "Android Qt installation completed."
 
+          echo "=== Installed Qt modules ==="
+          find "$ANDROID_QT/lib/cmake" -maxdepth 2 \
+            -type f -name '*Config.cmake' -print | sort
+
       - name: Install Qt 5.15.2 Linux host tools
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -125,15 +118,17 @@ jobs:
 
           HOST_QT="$GITHUB_WORKSPACE/QtHost/5.15.2/gcc_64"
 
-          echo "=== LinguistTools configuration ==="
+          echo "=== Host Qt LinguistTools ==="
+
           find "$HOST_QT" -type f \
             -name 'Qt5LinguistToolsConfig.cmake' -print
 
-          echo "=== Translation tools ==="
+          echo "=== Translation executables ==="
+
           find "$HOST_QT" -type f \
             \( -name lrelease -o -name lupdate \) -print
 
-      - name: Verify all Qt components
+      - name: Verify all required Qt components
         shell: bash
         run: |
           set -euo pipefail
@@ -153,42 +148,51 @@ jobs:
             [Test]=Qt5TestConfig.cmake
           )
 
-          echo "=== Checking Android Qt components ==="
-
           MISSING=0
+
+          echo "=== Android Qt component verification ==="
 
           for MODULE in "${!MODULES[@]}"; do
             FILE="${MODULES[$MODULE]}"
 
-            FOUND="$(find "$ANDROID_QT" -type f \
-              -name "$FILE" -print -quit)"
+            FOUND="$(find "$ANDROID_QT/lib/cmake" \
+              -type f -name "$FILE" -print -quit)"
 
             if [ -z "$FOUND" ]; then
               echo "MISSING: Qt5$MODULE"
               MISSING=1
             else
-              echo "FOUND: Qt5$MODULE -> $FOUND"
-              echo "QT5_${MODULE}_DIR=$(dirname "$FOUND")" >> "$GITHUB_ENV"
+              DIR="$(dirname "$FOUND")"
+              echo "FOUND: Qt5$MODULE -> $DIR"
+              echo "QT5_${MODULE}_DIR=$DIR" >> "$GITHUB_ENV"
             fi
           done
-
-          if [ "$MISSING" -ne 0 ]; then
-            echo ""
-            echo "=== Installed Qt CMake packages ==="
-            find "$ANDROID_QT/lib/cmake" -maxdepth 3 \
-              -type f -name '*Config.cmake' -print | sort
-            exit 1
-          fi
 
           LINGUIST="$(find "$HOST_QT" -type f \
             -name Qt5LinguistToolsConfig.cmake -print -quit)"
 
           if [ -z "$LINGUIST" ]; then
-            echo "ERROR: Qt5LinguistToolsConfig.cmake missing."
-            exit 1
+            echo "MISSING: Qt5LinguistTools"
+            MISSING=1
+          else
+            LINGUIST_DIR="$(dirname "$LINGUIST")"
+            echo "FOUND: Qt5LinguistTools -> $LINGUIST_DIR"
+            echo "QT5_LINGUIST_DIR=$LINGUIST_DIR" >> "$GITHUB_ENV"
           fi
 
-          echo "QT5_LINGUIST_DIR=$(dirname "$LINGUIST")" >> "$GITHUB_ENV"
+          if [ "$MISSING" -ne 0 ]; then
+            echo ""
+            echo "=== Complete Android Qt CMake package list ==="
+            find "$ANDROID_QT/lib/cmake" -type f \
+              -name '*Config.cmake' -print | sort
+
+            echo ""
+            echo "=== Complete host Qt Linguist package list ==="
+            find "$HOST_QT" -type f \
+              -iname '*linguist*' -print | head -200
+
+            exit 1
+          fi
 
           echo "All required Qt components verified."
 
@@ -232,6 +236,9 @@ jobs:
 
           echo "=== APK files ==="
           find build-android -type f -name '*.apk' -print
+
+          echo "=== Build directory size ==="
+          du -sh build-android
 
       - name: Upload Android build outputs
         if: success()
