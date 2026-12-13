@@ -48,9 +48,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install aqtinstall==3.3.0
 
-      - name: Check Qt packages
+      - name: Check Qt versions
         run: |
-          aqt list-qt linux android --arch 5.15.2
+          aqt list-qt linux android
+
+      - name: Check Qt 5.15.2 architectures
+        run: |
+          aqt list-qt linux android 5.15.2
 
       - name: Install Qt 5 Android
         run: |
