@@ -48,28 +48,26 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install aqtinstall==3.3.0
 
-      - name: Check Qt versions
+      - name: Show aqt command help
+        run: |
+          aqt version
+          aqt list-qt --help
+          aqt install-qt --help
+
+      - name: Check available Android Qt versions
         run: |
           aqt list-qt linux android
 
-      - name: Check Qt 5.15.2 architectures
-        run: |
-          aqt list-qt linux android 5.15.2
-
-      - name: Install Qt 5 Android
+      - name: Install Qt 5 Android ARM64
         run: |
           aqt install-qt linux android 5.15.2 android_arm64_v8a \
             -O "$GITHUB_WORKSPACE/Qt"
 
-      - name: Locate Android toolchain
+      - name: Inspect Qt installation
+        if: success()
         run: |
-          find "$GITHUB_WORKSPACE/Qt" \
-            -name android.toolchain.cmake \
+          find "$GITHUB_WORKSPACE/Qt" -maxdepth 5 -type f \
+            \( -name qmake -o -name android.toolchain.cmake \) \
             -print
 
-      - name: Build information
-        run: |
-          python --version
-          aqt version
-          cmake --version
           ls -lah "$GITHUB_WORKSPACE/Qt"
