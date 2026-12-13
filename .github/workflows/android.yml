@@ -30,13 +30,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential \
-            cmake \
-            ninja-build \
-            unzip \
-            wget \
-            git \
-            python3-pip
+            build-essential cmake ninja-build unzip wget git python3-pip
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -60,22 +54,44 @@ jobs:
       - name: Install Qt 5.15.2 Android
         run: |
           mkdir -p "$GITHUB_WORKSPACE/Qt"
-
           aqt install-qt linux android 5.15.2 android \
             -O "$GITHUB_WORKSPACE/Qt"
 
+      - name: Locate Qt CMake configuration
+        run: |
+          echo "=== Qt installation directories ==="
+          find "$GITHUB_WORKSPACE/Qt" -maxdepth 5 -type d | sort
+
+          echo "=== Qt CMake configuration files ==="
+          find "$GITHUB_WORKSPACE/Qt" -type f \
+            \( -name 'Qt5Config.cmake' \
+            -o -name 'Qt5CoreConfig.cmake' \
+            -o -name 'Qt5LinguistToolsConfig.cmake' \) -print
+
+          QT5_CONFIG="$(find "$GITHUB_WORKSPACE/Qt" \
+            -type f -name 'Qt5Config.cmake' -print -quit)"
+
+          if [ -z "$QT5_CONFIG" ]; then
+            echo "ERROR: Qt5Config.cmake was not found."
+            echo "The Qt installation does not expose the expected Qt5 package configuration."
+            exit 1
+          fi
+
+          QT5_DIR="$(dirname "$QT5_CONFIG")"
+          echo "Found Qt5_DIR=$QT5_DIR"
+          echo "QT5_DIR=$QT5_DIR" >> "$GITHUB_ENV"
+
       - name: Verify Android build environment
         run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.3.6528147"
+
           java -version
           cmake --version
           ninja --version
 
-          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.3.6528147"
           test -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake"
-
           test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin/qmake"
           test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin/androiddeployqt"
-          test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/lib/cmake/Qt5Core/Qt5CoreConfig.cmake"
 
           echo "Android build environment verified."
 
@@ -89,6 +105,7 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-21 \
             -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/Qt/5.15.2/android" \
+            -DQt5_DIR="$QT5_DIR" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MAKE_PROGRAM="$(which ninja)" \
             -DENABLE_TESTING=OFF
@@ -96,20 +113,13 @@ jobs:
       - name: Build ChessX ARM64
         run: |
           set -o pipefail
-
-          cmake --build build-android \
-            --parallel 2 \
-            --verbose \
+          cmake --build build-android --parallel 2 --verbose \
             2>&1 | tee android-build.log
 
       - name: Check ARM64 build output
         if: success()
         run: |
-          echo "=== Generated shared libraries ==="
           find build-android -type f -name '*.so' -print
-
-          echo "=== ChessX library ==="
-          find build-android -type f -name 'libchessx.so' -print -quit
 
           if ! find build-android -type f -name 'libchessx.so' | grep -q .; then
             echo "ERROR: libchessx.so was not generated."
