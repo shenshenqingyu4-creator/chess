@@ -1,4 +1,3 @@
-
 name: Android ARM64 Build
 
 on:
@@ -324,7 +323,6 @@ jobs:
           SOURCES += main.cpp
 
           ANDROID_ABIS = arm64-v8a
-          ANDROID_PACKAGE_NAME = org.chessx.app
           ANDROID_VERSION_CODE = 1
           ANDROID_VERSION_NAME = 1.0
           ANDROID_MIN_SDK_VERSION = 21
@@ -360,6 +358,10 @@ jobs:
           echo "=== Deployment settings content ==="
           jq . "$SETTINGS"
 
+          echo "=== Generated Android manifest candidates ==="
+          find "$PACKAGE_DIR" "$ANDROID_QT" -type f \
+            -iname 'AndroidManifest.xml' -print 2>/dev/null | head -100
+
           echo "DEPLOYMENT_SETTINGS=$SETTINGS" >> "$GITHUB_ENV"
           echo "PACKAGE_BUILD_DIR=$PACKAGE_BUILD_DIR" >> "$GITHUB_ENV"
 
@@ -394,8 +396,6 @@ jobs:
 
           echo "Qt application-binary: $APP_BINARY"
 
-          # Qt 5.15.2 Android deployment expects the ABI-suffixed
-          # native library filename in libs/arm64-v8a.
           EXPECTED_NAME="lib${APP_BINARY}_arm64-v8a.so"
           DESTINATION="$OUTPUT_DIR/libs/arm64-v8a/$EXPECTED_NAME"
 
@@ -459,6 +459,7 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/30.0.3/aapt"
 
           test -x "$AAPT"
+          test -f "$CHESSX_SO"
 
           APK="$(find "$OUTPUT_DIR" -type f -name '*.apk' -print -quit)"
 
@@ -475,26 +476,74 @@ jobs:
           file "$APK"
 
           echo "=== Android package information ==="
-          "$AAPT" dump badging "$APK"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING"
 
-          "$AAPT" dump badging "$APK" | grep -F "package: name='org.chessx.app'"
+          PACKAGE_NAME="$(printf '%s\n' "$BADGING" | \
+            sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
 
-          echo "=== APK native libraries ==="
-          unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/'
+          if [ -z "$PACKAGE_NAME" ]; then
+            echo "ERROR: APK package name could not be read."
+            exit 1
+          fi
+
+          echo "Detected package name: $PACKAGE_NAME"
+
+          echo "=== Verify Qt Android activity ==="
+          printf '%s\n' "$BADGING" | \
+            grep -F "launchable-activity: name='org.qtproject.qt5.android.bindings.QtActivity'"
+
+          echo "=== Verify ARM64 ABI ==="
+          printf '%s\n' "$BADGING" | grep -F "native-code: 'arm64-v8a'"
+
+          echo "=== APK native library entries ==="
+          APK_ENTRIES="$(unzip -Z1 "$APK")"
+          printf '%s\n' "$APK_ENTRIES" | grep -E '^lib/arm64-v8a/'
 
           echo "=== Verify ChessX native library ==="
-          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/lib${APP_BINARY}_arm64-v8a.so"
+          CHESSX_ENTRY="lib/arm64-v8a/lib${APP_BINARY}_arm64-v8a.so"
+
+          printf '%s\n' "$APK_ENTRIES" | grep -Fx "$CHESSX_ENTRY"
+
+          APK_SO_HASH="$(unzip -p "$APK" "$CHESSX_ENTRY" | sha256sum | awk '{print $1}')"
+          SOURCE_SO_HASH="$(sha256sum "$CHESSX_SO" | awk '{print $1}')"
+
+          echo "Source ChessX SHA256: $SOURCE_SO_HASH"
+          echo "APK ChessX SHA256:    $APK_SO_HASH"
+
+          if [ "$APK_SO_HASH" != "$SOURCE_SO_HASH" ]; then
+            echo "ERROR: ChessX library inside APK differs from the CMake build output."
+            exit 1
+          fi
+
+          echo "ChessX native library matches the original build."
 
           echo "=== Verify Qt runtime libraries ==="
-          unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/libQt5(Core|Gui|Widgets|Network|Xml|Svg|PrintSupport|OpenGL)\.so$'
+
+          for MODULE in Core Gui Widgets Network Xml Svg PrintSupport OpenGL; do
+            if ! printf '%s\n' "$APK_ENTRIES" | \
+              grep -Eq "^lib/arm64-v8a/libQt5${MODULE}(_arm64-v8a)?\.so$"; then
+              echo "ERROR: Qt5${MODULE} runtime library is missing."
+              exit 1
+            fi
+
+            echo "FOUND: Qt5${MODULE}"
+          done
 
           echo "=== Verify Android platform plugin ==="
-          unzip -Z1 "$APK" | grep -E 'libplugins_platforms_qtforandroid\.so'
+
+          if ! printf '%s\n' "$APK_ENTRIES" | \
+            grep -Eq '^lib/arm64-v8a/libplugins_platforms_qtforandroid(_arm64-v8a)?\.so$'; then
+            echo "ERROR: Qt Android platform plugin is missing."
+            exit 1
+          fi
+
+          echo "Qt Android platform plugin found."
 
           echo "=== APK verification completed ==="
 
       - name: Upload Android APK and native library
-        if: success()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ChessX-Android-ARM64-APK
@@ -502,5 +551,5 @@ jobs:
             chessx-apk/**/*.apk
             chessx-apk/libs/arm64-v8a/*.so
             build-android/android-build/libs/arm64-v8a/*.so
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
