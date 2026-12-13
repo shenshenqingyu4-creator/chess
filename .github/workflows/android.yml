@@ -57,29 +57,34 @@ jobs:
           aqt install-qt linux android 5.15.2 android \
             -O "$GITHUB_WORKSPACE/Qt"
 
+      - name: Install Qt 5.15.2 host tools
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/QtHost"
+          aqt install-qt linux desktop 5.15.2 gcc_64 \
+            -O "$GITHUB_WORKSPACE/QtHost" \
+            -m qttools
+
       - name: Locate Qt CMake configuration
         run: |
-          echo "=== Qt installation directories ==="
-          find "$GITHUB_WORKSPACE/Qt" -maxdepth 5 -type d | sort
+          echo "=== Android Qt ==="
+          find "$GITHUB_WORKSPACE/Qt" -name 'Qt5Config.cmake' -o -name 'Qt5CoreConfig.cmake'
 
-          echo "=== Qt CMake configuration files ==="
-          find "$GITHUB_WORKSPACE/Qt" -type f \
-            \( -name 'Qt5Config.cmake' \
-            -o -name 'Qt5CoreConfig.cmake' \
-            -o -name 'Qt5LinguistToolsConfig.cmake' \) -print
+          echo "=== Host Qt LinguistTools ==="
+          find "$GITHUB_WORKSPACE/QtHost" \
+            -name 'Qt5LinguistToolsConfig.cmake' \
+            -o -name 'lrelease'
 
-          QT5_CONFIG="$(find "$GITHUB_WORKSPACE/Qt" \
-            -type f -name 'Qt5Config.cmake' -print -quit)"
+          LINGUIST_CONFIG="$(find "$GITHUB_WORKSPACE/QtHost" \
+            -name 'Qt5LinguistToolsConfig.cmake' -print -quit)"
 
-          if [ -z "$QT5_CONFIG" ]; then
-            echo "ERROR: Qt5Config.cmake was not found."
-            echo "The Qt installation does not expose the expected Qt5 package configuration."
+          if [ -z "$LINGUIST_CONFIG" ]; then
+            echo "ERROR: Qt5LinguistToolsConfig.cmake not found."
             exit 1
           fi
 
-          QT5_DIR="$(dirname "$QT5_CONFIG")"
-          echo "Found Qt5_DIR=$QT5_DIR"
-          echo "QT5_DIR=$QT5_DIR" >> "$GITHUB_ENV"
+          LINGUIST_DIR="$(dirname "$LINGUIST_CONFIG")"
+          echo "Qt5LinguistTools_DIR=$LINGUIST_DIR"
+          echo "LINGUIST_DIR=$LINGUIST_DIR" >> "$GITHUB_ENV"
 
       - name: Verify Android build environment
         run: |
@@ -105,7 +110,8 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-21 \
             -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/Qt/5.15.2/android" \
-            -DQt5_DIR="$QT5_DIR" \
+            -DQt5_DIR="$GITHUB_WORKSPACE/Qt/5.15.2/android/lib/cmake/Qt5" \
+            -DQt5LinguistTools_DIR="$LINGUIST_DIR" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MAKE_PROGRAM="$(which ninja)" \
             -DENABLE_TESTING=OFF
