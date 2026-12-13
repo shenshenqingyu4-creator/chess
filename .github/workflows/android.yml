@@ -1,5 +1,5 @@
 
-name: Android APK Build
+name: Android Qt Installation
 
 on:
   workflow_dispatch:
@@ -7,20 +7,15 @@ on:
     branches:
       - master
     paths:
-      - 'src/**'
-      - 'dep/**'
-      - 'CMakeLists.txt'
       - '.github/workflows/android.yml'
 
 jobs:
-  build-android:
+  install-qt:
     runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
+        uses: actions/checkout@v5
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -28,18 +23,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install build tools
+      - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            build-essential \
             cmake \
             ninja-build \
-            build-essential \
             unzip \
-            wget
+            wget \
+            git \
+            python3-pip
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -47,28 +44,27 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install aqtinstall==3.3.0
-
-      - name: Show aqt command help
-        run: |
           aqt version
-          aqt list-qt --help
-          aqt install-qt --help
 
-      - name: Check available Android Qt versions
+      - name: Install Qt 5.15.2 Android
         run: |
-          aqt list-qt linux android
+          mkdir -p "$GITHUB_WORKSPACE/Qt"
 
-      - name: Test Qt 5.15.2 Android package
-        run: |
           aqt install-qt linux android 5.15.2 android \
-            --dry-run \
             -O "$GITHUB_WORKSPACE/Qt"
-            
-      - name: Inspect Qt installation
-        if: success()
+
+      - name: Verify Qt installation
         run: |
-          find "$GITHUB_WORKSPACE/Qt" -maxdepth 5 -type f \
-            \( -name qmake -o -name android.toolchain.cmake \) \
+          echo "=== Qt installation directory ==="
+          ls -lah "$GITHUB_WORKSPACE/Qt"
+
+          echo "=== Installed Qt files ==="
+          find "$GITHUB_WORKSPACE/Qt" -maxdepth 7 \
+            \( -name qmake -o -name androiddeployqt \
+               -o -name android.toolchain.cmake \) \
             -print
 
-          ls -lah "$GITHUB_WORKSPACE/Qt"
+          echo "=== Qt CMake packages ==="
+          find "$GITHUB_WORKSPACE/Qt" -path '*/lib/cmake/Qt5Core/Qt5CoreConfig.cmake' -print
+
+          test -d "$GITHUB_WORKSPACE/Qt/5.15.2"
