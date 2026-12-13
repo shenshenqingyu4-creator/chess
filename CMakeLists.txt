@@ -1,3 +1,4 @@
+
 cmake_minimum_required(VERSION 3.10)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET 10.13)
@@ -12,9 +13,16 @@ option(ENABLE_SOUNDS "Enable sounds (requires Qt5::Multimedia)" ON)
 option(ENABLE_TTS "Enable text-to-speech (requires Qt5::TextToSpeech)" ON)
 option(ENABLE_SCID_SUPPORT "Enable support for Scid database format (*.si4)" ON)
 
+# Android: disable desktop-only optional features by default.
+if(ANDROID)
+  set(ENABLE_SOUNDS OFF CACHE BOOL "Enable sounds" FORCE)
+  set(ENABLE_TTS OFF CACHE BOOL "Enable text-to-speech" FORCE)
+  set(ENABLE_SCID_SUPPORT OFF CACHE BOOL "Enable Scid support" FORCE)
+endif()
+
 add_subdirectory(dep)
 
-# common definitions to use with Qt
+# Common definitions to use with Qt
 add_library(qt_config INTERFACE)
 target_compile_definitions(qt_config INTERFACE
   QT_DEPRECATED_WARNINGS
@@ -23,37 +31,32 @@ target_compile_definitions(qt_config INTERFACE
 )
 
 set(REQUIRED_QT_COMPONENTS
-  Core Xml DBus Network OpenGL Svg PrintSupport Gui Widgets
+  Core Xml Network OpenGL Svg PrintSupport Gui Widgets
 )
 
-if (ENABLE_SOUNDS)
+if(NOT ANDROID)
+  list(APPEND REQUIRED_QT_COMPONENTS DBus)
+endif()
+
+if(ENABLE_SOUNDS)
   list(APPEND REQUIRED_QT_COMPONENTS Multimedia MultimediaWidgets)
 endif()
 
-if (ENABLE_TTS)
+if(ENABLE_TTS)
   list(APPEND REQUIRED_QT_COMPONENTS TextToSpeech)
 endif()
 
 find_package(Qt5 REQUIRED
   LinguistTools
-  "${REQUIRED_QT_COMPONENTS}"
+  ${REQUIRED_QT_COMPONENTS}
   Test
-) 
+)
 
-# TODO: enable warnings
-# CONFIG += warn_on
-
-# put translations.rc alongside generated .qm files
+# Put translations.rc alongside generated .qm files
 configure_file(translations.qrc ${CMAKE_CURRENT_BINARY_DIR} COPYONLY)
 
-# list of .ts files to compile into .qm
 set(TRANSLATIONS_SRC_FILES
-  # i18n/chessx_da.ts
   i18n/chessx_de.ts
-  # i18n/chessx_fr.ts
-  # i18n/chessx_it.ts
-  # i18n/chessx_cz.ts
-  # i18n/chessx_ru.ts
 )
 
 set_source_files_properties(${TRANSLATIONS_SRC_FILES}
@@ -69,32 +72,7 @@ set(CMAKE_AUTOUIC ON)
 
 add_subdirectory(src)
 
-set(OTHER_FILES
-  #[[
-  data/templates/pgn-default.template
-  data/templates/notation-default.template
-  data/templates/latex-default.template
-  data/templates/html-default.template
-  ChangeLog
-  COPYING
-  ChangeLog.txt
-  data/help/about.css
-  data/help/about-dark.css
-  data/help/about0.html
-  data/help/about1.html
-  data/help/about1a.html
-  data/help/about2.html
-  data/help/about3.html
-  data/help/about4.html
-  data/help/about5.html
-  data/help/about6.html
-  setup7-64.iss
-  setup7-32.iss
-  setupXP.iss
-  data/styles/orange.css
-  unix/chessx.desktop
-  ]]
-)
+set(OTHER_FILES)
 
 add_executable(chessx WIN32
   src/gui/main.cpp
@@ -112,15 +90,12 @@ target_link_libraries(chessx PRIVATE
   gui
 )
 
-if (CMAKE_HOST_APPLE)
-  # Make macOS bundle instead of bare executable
+if(CMAKE_HOST_APPLE)
   set_target_properties(chessx PROPERTIES
     MACOSX_BUNDLE TRUE
-    # TODO: use variables in Info.plist template
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/mac_osx/Info.plist"
   )
 
-  # embed required resources
   target_sources(chessx PRIVATE
     mac_osx/Info.plist
     mac_osx/qt_menu.nib
@@ -134,9 +109,6 @@ if (CMAKE_HOST_APPLE)
       mac_osx/qt_menu.nib
       data/images/chessx.icns
   )
-
-  # TODO: embed engines & timeseal
-
 endif()
 
 set(CMAKE_AUTOMOC OFF)
@@ -144,8 +116,7 @@ set(CMAKE_AUTORCC OFF)
 set(CMAKE_AUTOUIC OFF)
 
 option(ENABLE_TESTING "Enable testing" OFF)
-if (ENABLE_TESTING)
+if(ENABLE_TESTING)
   enable_testing()
   add_subdirectory(tests/unittests)
 endif()
-
