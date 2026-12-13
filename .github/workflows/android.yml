@@ -183,12 +183,10 @@ jobs:
           fi
 
           if [ "$MISSING" -ne 0 ]; then
-            echo ""
             echo "=== Complete Android Qt CMake package list ==="
             find "$ANDROID_QT/lib/cmake" -type f \
               -name '*Config.cmake' -print | sort
 
-            echo ""
             echo "=== Complete host Qt Linguist package list ==="
             find "$HOST_QT" -type f \
               -iname '*linguist*' -print | head -200
@@ -269,14 +267,16 @@ jobs:
           CHESSX_SO="build-android/android-build/libs/arm64-v8a/libchessx_arm64-v8a.so"
 
           if [ ! -f "$CHESSX_SO" ]; then
-            echo "Expected ChessX library not found."
-            echo "Searching build directory:"
+            echo "ERROR: ChessX native library not found."
             find build-android -type f -name '*.so' -print
             exit 1
           fi
 
+          echo "=== Native library ==="
           file "$CHESSX_SO"
+
           readelf -h "$CHESSX_SO" | grep -E 'Class:|Machine:'
+
           echo "CHESSX_SO=$GITHUB_WORKSPACE/$CHESSX_SO" >> "$GITHUB_ENV"
 
       - name: Set up Java 8 for Qt 5 Android deployment
@@ -290,15 +290,15 @@ jobs:
         run: |
           set -euo pipefail
 
+          ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
+          PACKAGE_DIR="$RUNNER_TEMP/chessx-android-package"
+          PACKAGE_BUILD_DIR="$PACKAGE_DIR/build"
+
+          mkdir -p "$PACKAGE_DIR" "$PACKAGE_BUILD_DIR"
+
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.3.6528147"
           export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
-
-          ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
-          PACKAGE_DIR="$RUNNER_TEMP/chessx-android-package"
-          BUILD_DIR="$PACKAGE_DIR/build"
-
-          mkdir -p "$PACKAGE_DIR" "$BUILD_DIR"
 
           cat > "$PACKAGE_DIR/main.cpp" <<'EOF'
           #include <QApplication>
@@ -331,39 +331,41 @@ jobs:
           ANDROID_TARGET_SDK_VERSION = 30
           EOF
 
-          echo "=== Qt Android qmake configuration ==="
+          echo "=== qmake ==="
+          "$ANDROID_QT/bin/qmake" --version
+
+          echo "=== Generate Android Makefile ==="
+          cd "$PACKAGE_BUILD_DIR"
 
           "$ANDROID_QT/bin/qmake" \
             -spec android-clang \
-            "$PACKAGE_DIR/chessx-package.pro" \
-            -o "$BUILD_DIR/Makefile"
+            "$PACKAGE_DIR/chessx-package.pro"
 
-          echo "=== Build temporary deployment target ==="
+          echo "=== Build temporary Android deployment target ==="
+          make -j2
 
-          make -C "$BUILD_DIR" -j2
+          echo "=== Locate deployment settings ==="
 
-          echo "=== Locate generated deployment settings ==="
-
-          find "$PACKAGE_DIR" -type f \
-            -name '*deployment-settings*.json' -print
-
-          SETTINGS="$(find "$PACKAGE_DIR" -type f \
+          SETTINGS="$(find "$PACKAGE_BUILD_DIR" -type f \
             -name '*deployment-settings*.json' -print -quit)"
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Qt did not generate deployment settings."
-            echo "=== Generated package files ==="
-            find "$PACKAGE_DIR" -maxdepth 6 -type f -print
+            echo "ERROR: Qt deployment settings were not generated."
+
+            find "$PACKAGE_DIR" -maxdepth 6 -type f -print | sort
+
             exit 1
           fi
 
           echo "Deployment settings: $SETTINGS"
-          cat "$SETTINGS"
+
+          echo "=== Deployment settings content ==="
+          jq . "$SETTINGS"
 
           echo "DEPLOYMENT_SETTINGS=$SETTINGS" >> "$GITHUB_ENV"
-          echo "PACKAGE_BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+          echo "PACKAGE_BUILD_DIR=$PACKAGE_BUILD_DIR" >> "$GITHUB_ENV"
 
-      - name: Replace temporary library with ChessX
+      - name: Prepare ChessX native library for Qt deployment
         shell: bash
         run: |
           set -euo pipefail
@@ -376,96 +378,70 @@ jobs:
 
           mkdir -p "$OUTPUT_DIR"
 
-          echo "=== Read application binary from deployment settings ==="
+          echo "=== Read Qt application binary name ==="
 
-          APP_BINARY_RAW="$(jq -r '."application-binary" // empty' "$SETTINGS")"
+          APP_BINARY="$(jq -r '."application-binary" // empty' "$SETTINGS")"
 
-          if [ -z "$APP_BINARY_RAW" ]; then
+          if [ -z "$APP_BINARY" ]; then
             echo "ERROR: application-binary is missing."
             jq . "$SETTINGS"
             exit 1
           fi
 
-          echo "Original application-binary: $APP_BINARY_RAW"
+          echo "Qt application-binary: $APP_BINARY"
 
-          # Qt's androiddeployqt joins application-binary to --output.
-          # Remove leading slashes so the path is relative to OUTPUT_DIR.
-          APP_BINARY_REL="${APP_BINARY_RAW#/}"
-
-          if [[ "$APP_BINARY_REL" == /* ]]; then
-            echo "ERROR: application-binary is still absolute."
+          # Qt's application-binary is the base name, not a directory.
+          # For TARGET=chessx, Qt expects libchessx.so.
+          if [[ "$APP_BINARY" == */* ]] || \
+             [[ "$APP_BINARY" == "." ]] || \
+             [[ "$APP_BINARY" == ".." ]]; then
+            echo "ERROR: Unexpected application-binary value: $APP_BINARY"
             exit 1
           fi
 
-          if [[ "$APP_BINARY_REL" != libs/arm64-v8a/* ]]; then
-            echo "ERROR: Unexpected application-binary path:"
-            echo "$APP_BINARY_REL"
-            echo "Expected libs/arm64-v8a/<library-name>"
-            exit 1
-          fi
+          DESTINATION="$OUTPUT_DIR/libs/arm64-v8a/lib${APP_BINARY}.so"
 
-          echo "Normalized application-binary: $APP_BINARY_REL"
-
-          # Update the JSON to use the normalized relative path.
-          TEMP_SETTINGS="${SETTINGS}.tmp"
-
-          jq --arg binary "$APP_BINARY_REL" \
-            '."application-binary" = $binary' \
-            "$SETTINGS" > "$TEMP_SETTINGS"
-
-          mv "$TEMP_SETTINGS" "$SETTINGS"
-
-          echo "=== Copy actual ChessX library into deployment output ==="
-
-          DESTINATION="$OUTPUT_DIR/$APP_BINARY_REL"
+          echo "Expected Qt native library: $DESTINATION"
 
           mkdir -p "$(dirname "$DESTINATION")"
-          cp "$CHESSX_SO" "$DESTINATION"
 
-          echo "Source:      $CHESSX_SO"
-          echo "Destination: $DESTINATION"
+          cp "$CHESSX_SO" "$DESTINATION"
 
           echo "=== Verify copied library ==="
 
-          test -f "$DESTINATION"
+          test -s "$DESTINATION"
+          cmp -s "$CHESSX_SO" "$DESTINATION"
+
           file "$DESTINATION"
           readelf -h "$DESTINATION" | grep -E 'Class:|Machine:'
 
-          if ! cmp -s "$CHESSX_SO" "$DESTINATION"; then
-            echo "ERROR: ChessX library copy verification failed."
-            exit 1
-          fi
-
-          echo "=== Verify deployment settings ==="
-          jq '."application-binary"' "$SETTINGS"
-
-          echo "ChessX native library is in the expected deployment location."
+          echo "APP_BINARY=$APP_BINARY" >> "$GITHUB_ENV"
+          echo "APP_BINARY_SO=$DESTINATION" >> "$GITHUB_ENV"
+          echo "APK_OUTPUT_DIR=$OUTPUT_DIR" >> "$GITHUB_ENV"
 
       - name: Package ChessX APK with androiddeployqt
         shell: bash
         run: |
           set -euo pipefail
 
+          ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
+          OUTPUT_DIR="$APK_OUTPUT_DIR"
+
+          test -f "$DEPLOYMENT_SETTINGS"
+          test -f "$APP_BINARY_SO"
+
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.3.6528147"
           export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
 
-          ANDROID_QT="$GITHUB_WORKSPACE/Qt/5.15.2/android"
-          OUTPUT_DIR="$GITHUB_WORKSPACE/chessx-apk"
+          echo "=== Deployment inputs ==="
+          echo "Settings: $DEPLOYMENT_SETTINGS"
+          echo "Output: $OUTPUT_DIR"
+          echo "Application binary: $APP_BINARY"
+          echo "Native library: $APP_BINARY_SO"
 
-          test -f "$DEPLOYMENT_SETTINGS"
-          test -f "$OUTPUT_DIR/libs/arm64-v8a/libchessx_arm64-v8a.so"
-
-          echo "=== Deployment input ==="
-          echo "$DEPLOYMENT_SETTINGS"
-
-          echo "=== Deployment output ==="
-          echo "$OUTPUT_DIR"
-
-          echo "=== Application binary ==="
-          jq -r '."application-binary"' "$DEPLOYMENT_SETTINGS"
-
-          echo "=== Run androiddeployqt ==="
+          echo "=== androiddeployqt version ==="
+          "$ANDROID_QT/bin/androiddeployqt" --version || true
 
           "$ANDROID_QT/bin/androiddeployqt" \
             --input "$DEPLOYMENT_SETTINGS" \
@@ -474,57 +450,65 @@ jobs:
             --jdk "$JAVA_HOME" \
             --gradle
 
-          echo "=== APK output ==="
+          echo "=== APK files after deployment ==="
           find "$OUTPUT_DIR" -type f -name '*.apk' -print
 
-      - name: Verify APK
+      - name: Verify generated APK
         shell: bash
         run: |
           set -euo pipefail
 
-          APK="$(find chessx-apk -type f -name '*.apk' -print -quit)"
+          OUTPUT_DIR="$APK_OUTPUT_DIR"
+          AAPT="$ANDROID_HOME/build-tools/30.0.3/aapt"
+
+          test -x "$AAPT"
+
+          APK="$(find "$OUTPUT_DIR" -type f -name '*.apk' -print -quit)"
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated."
-            find chessx-apk -maxdepth 8 -type f -print
+            echo "ERROR: No APK was generated."
+
+            echo "=== Deployment output ==="
+            find "$OUTPUT_DIR" -maxdepth 8 -type f -print | sort
+
             exit 1
           fi
 
-          echo "=== APK information ==="
+          echo "APK: $APK"
+
+          echo "=== APK file information ==="
           ls -lh "$APK"
           file "$APK"
 
-          echo "=== APK package information ==="
-          "$ANDROID_HOME/build-tools/30.0.3/aapt" dump badging "$APK"
+          echo "=== Android package information ==="
+          "$AAPT" dump badging "$APK"
 
-          echo "APK_PATH=$GITHUB_WORKSPACE/$APK" >> "$GITHUB_ENV"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='org.chessx.app'"
 
-      - name: Inspect build outputs
-        if: success()
-        run: |
-          echo "=== Shared libraries ==="
-          find build-android -type f -name '*.so' -print
+          echo "=== APK native libraries ==="
+          unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/'
 
-          echo "=== APK files ==="
-          find chessx-apk -type f -name '*.apk' -print
+          echo "=== Verify ChessX native library in APK ==="
+          unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/lib${APP_BINARY}.so"
 
-          echo "=== Build directory size ==="
-          du -sh build-android chessx-apk
+          echo "=== Verify Qt runtime libraries ==="
+          unzip -Z1 "$APK" | grep -E '^lib/arm64-v8a/libQt5(Core|Gui|Widgets|Network|Xml|Svg|PrintSupport|OpenGL)\.so$'
 
-      - name: Upload ChessX Android APK
+          echo "=== Verify Android platform plugin ==="
+          unzip -Z1 "$APK" | grep -E 'libplugins_platforms_qtforandroid\.so'
+
+          echo "=== APK verification completed ==="
+
+          echo "APK_FILE=$APK" >> "$GITHUB_ENV"
+
+      - name: Upload Android APK and native library
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ChessX-Android-ARM64-APK
-          path: chessx-apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload native library for debugging
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ChessX-Android-ARM64-Native-Library
-          path: build-android/android-build/libs/arm64-v8a/libchessx_arm64-v8a.so
+          path: |
+            chessx-apk/**/*.apk
+            chessx-apk/libs/arm64-v8a/*.so
+            build-android/android-build/libs/arm64-v8a/*.so
           if-no-files-found: error
           retention-days: 14
