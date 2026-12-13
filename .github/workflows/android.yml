@@ -1,5 +1,5 @@
 
-name: Android Qt Installation
+name: Android Qt and NDK Setup
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
       - '.github/workflows/android.yml'
 
 jobs:
-  install-qt:
+  android-build:
     runs-on: ubuntu-22.04
 
     steps:
@@ -46,13 +46,13 @@ jobs:
           python -m pip install aqtinstall==3.3.0
           aqt version
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: 12266719
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: true
-          packages: platform-tools
+          packages: platform-tools platforms;android-30 build-tools;30.0.3 ndk;21.3.6528147
 
       - name: Install Qt 5.15.2 Android
         run: |
@@ -61,18 +61,38 @@ jobs:
           aqt install-qt linux android 5.15.2 android \
             -O "$GITHUB_WORKSPACE/Qt"
 
-      - name: Verify Qt installation
+      - name: Verify Android build environment
         run: |
-          echo "=== Qt installation directory ==="
-          ls -lah "$GITHUB_WORKSPACE/Qt"
+          echo "=== Java ==="
+          java -version
 
-          echo "=== Installed Qt files ==="
-          find "$GITHUB_WORKSPACE/Qt" -maxdepth 7 \
-            \( -name qmake -o -name androiddeployqt \
-               -o -name android.toolchain.cmake \) \
-            -print
+          echo "=== CMake ==="
+          cmake --version
 
-          echo "=== Qt CMake packages ==="
-          find "$GITHUB_WORKSPACE/Qt" -path '*/lib/cmake/Qt5Core/Qt5CoreConfig.cmake' -print
+          echo "=== Ninja ==="
+          ninja --version
 
-          test -d "$GITHUB_WORKSPACE/Qt/5.15.2"
+          echo "=== Android SDK ==="
+          echo "$ANDROID_HOME"
+          ls -lah "$ANDROID_HOME/platform-tools"
+
+          echo "=== Android platform ==="
+          test -d "$ANDROID_HOME/platforms/android-30"
+          ls -lah "$ANDROID_HOME/platforms/android-30"
+
+          echo "=== Android Build Tools ==="
+          test -d "$ANDROID_HOME/build-tools/30.0.3"
+          ls -lah "$ANDROID_HOME/build-tools/30.0.3"
+
+          echo "=== Android NDK ==="
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/21.3.6528147"
+          test -d "$ANDROID_NDK_ROOT"
+          cat "$ANDROID_NDK_ROOT/source.properties"
+          test -f "$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake"
+
+          echo "=== Qt installation ==="
+          test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin/qmake"
+          test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/bin/androiddeployqt"
+          test -f "$GITHUB_WORKSPACE/Qt/5.15.2/android/lib/cmake/Qt5Core/Qt5CoreConfig.cmake"
+
+          echo "=== Environment verification completed ==="
