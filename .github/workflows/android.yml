@@ -196,6 +196,29 @@ jobs:
 
           echo "All required Qt components verified."
 
+      - name: Verify Android shared zlib
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZLIB_SO="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/21/libz.so"
+
+          echo "=== Android API 21 zlib ==="
+
+          if [ ! -f "$ZLIB_SO" ]; then
+            echo "ERROR: Android API 21 shared zlib not found:"
+            echo "$ZLIB_SO"
+
+            echo "=== Available zlib libraries ==="
+            find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib" \
+              -name 'libz.*' -print | sort
+
+            exit 1
+          fi
+
+          file "$ZLIB_SO"
+          echo "ANDROID_ZLIB_LIBRARY=$ZLIB_SO" >> "$GITHUB_ENV"
+
       - name: Configure ChessX for Android ARM64
         shell: bash
         run: |
@@ -220,12 +243,20 @@ jobs:
             -DQt5Widgets_DIR="$QT5_Widgets_DIR" \
             -DQt5Test_DIR="$QT5_Test_DIR" \
             -DQt5LinguistTools_DIR="$QT5_LINGUIST_DIR" \
+            -DZLIB_LIBRARY="$ANDROID_ZLIB_LIBRARY" \
+            -DZLIB_LIBRARY_RELEASE="$ANDROID_ZLIB_LIBRARY" \
+            -DZLIB_LIBRARY_DEBUG="$ANDROID_ZLIB_LIBRARY" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MAKE_PROGRAM="$(which ninja)" \
             -DENABLE_TESTING=OFF
 
+          echo "=== Resolved zlib configuration ==="
+          grep -i 'ZLIB_LIBRARY' build-android/CMakeCache.txt || true
+
       - name: Build ChessX
+        shell: bash
         run: |
+          set -euo pipefail
           cmake --build build-android --parallel 2
 
       - name: Inspect build outputs
