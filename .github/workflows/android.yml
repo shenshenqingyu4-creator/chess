@@ -61,11 +61,7 @@ jobs:
         with:
           cmdline-tools-version: 12266719
           accept-android-sdk-licenses: true
-          packages: |
-            platform-tools
-            platforms;android-30
-            build-tools;30.0.3
-            ndk;21.3.6528147
+          packages: platform-tools platforms;android-30 build-tools;30.0.3 ndk;21.3.6528147
 
       - name: Verify Android SDK and NDK
         run: |
@@ -95,7 +91,7 @@ jobs:
             -O "$GITHUB_WORKSPACE/QtHost"
 
           echo "=== Host Qt installation ==="
-          find "$GITHUB_WORKSPACE/QtHost" -maxdepth 5 \
+          find "$GITHUB_WORKSPACE/QtHost" -maxdepth 6 \
             -type f \
             \( -name 'Qt5LinguistToolsConfig.cmake' \
             -o -name 'lrelease' \
@@ -123,16 +119,15 @@ jobs:
 
           if [ -z "$LINGUIST_CONFIG" ]; then
             echo "ERROR: Qt5LinguistToolsConfig.cmake not found in host Qt."
-            echo "Host Qt package contents:"
-            find "$HOST_QT" -maxdepth 5 -type d | head -200
+            find "$HOST_QT" -maxdepth 6 -type f | head -200
             exit 1
           fi
 
           QT5_DIR="$(dirname "$QT5_CONFIG")"
           LINGUIST_DIR="$(dirname "$LINGUIST_CONFIG")"
 
-          echo "Qt5_DIR=$QT5_DIR"
-          echo "Qt5LinguistTools_DIR=$LINGUIST_DIR"
+          echo "QT5_DIR=$QT5_DIR"
+          echo "LINGUIST_DIR=$LINGUIST_DIR"
 
           echo "QT5_DIR=$QT5_DIR" >> "$GITHUB_ENV"
           echo "LINGUIST_DIR=$LINGUIST_DIR" >> "$GITHUB_ENV"
@@ -152,8 +147,7 @@ jobs:
 
       - name: Build ChessX
         run: |
-          cmake --build build-android \
-            --parallel 2
+          cmake --build build-android --parallel 2
 
       - name: Inspect Android build outputs
         if: success()
